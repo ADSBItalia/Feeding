@@ -28,7 +28,9 @@ LOCAL_BEAST_PORT_DEFAULT="30005"
 CONFIG_DIR="/etc/adsbitalia"
 CONFIG_FILE="${CONFIG_DIR}/feeder.conf"
 
-# ── MLAT ─────────────────────────────────────────────────────────────────────
+# ── Feed & MLAT binaries ───────────────────────────────────────────────────────
+FEED_BIN="/usr/local/bin/adsbitalia-feed"
+FEED_BASE_URL="https://adsbitalia.it/downloads/feed"
 MLAT_BIN="/usr/local/bin/mlatc"
 MLAT_BASE_URL="https://adsbitalia.it/downloads/mlatc"
 
@@ -68,11 +70,11 @@ install_packages() {
   msg "Installing dependencies..."
   if [[ "$DISTRO" == "arch" ]]; then
     sudo pacman -Syu --noconfirm --needed \
-      whiptail curl python iproute2 socat
+      whiptail curl python iproute2
   else
     sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
     sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends \
-      whiptail curl ca-certificates python3 iproute2 socat
+      whiptail curl ca-certificates python3 iproute2
   fi
 }
 
@@ -298,7 +300,40 @@ EOFCONF
   sudo chmod 600 "$CONFIG_FILE"
 }
 
-# ── MLAT ─────────────────────────────────────────────────────────────────────
+# ── Feed & MLAT binaries ─────────────────────────────────────────────────────
+detect_binary_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64)          echo "x86_64" ;;
+    aarch64|arm64)         echo "aarch64" ;;
+    armv7l|armv7*|armhf)   echo "armv7" ;;
+    *) fatal "Unsupported CPU architecture: $(uname -m)" ;;
+  esac
+}
+
+install_feed_client() {
+  if [[ -x "$FEED_BIN" ]] && "$FEED_BIN" --version >/dev/null 2>&1; then
+    msg "ADSBItalia feed forwarder (adsbitalia-feed) already installed."
+    return
+  fi
+
+  local arch
+  arch="$(detect_binary_arch)"
+  msg "Installing native Beast forwarder (adsbitalia-feed for ${arch})..."
+  local tmp_bin
+  tmp_bin="$(mktemp)"
+  if ! curl -4fsSL --connect-timeout 10 --max-time 60 "${FEED_BASE_URL}/adsbitalia-feed-${arch}" -o "$tmp_bin"; then
+    rm -f "$tmp_bin"
+    fatal "Failed to download adsbitalia-feed (${arch}) from ${FEED_BASE_URL}."
+  fi
+
+  sudo install -m 755 "$tmp_bin" "$FEED_BIN"
+  rm -f "$tmp_bin"
+
+  if ! "$FEED_BIN" --version >/dev/null 2>&1; then
+    fatal "Downloaded adsbitalia-feed binary failed to execute on this system."
+  fi
+}
+
 install_mlat_client() {
   if [[ -x "$MLAT_BIN" ]] && "$MLAT_BIN" --version >/dev/null 2>&1; then
     msg "MLAT client (mlatc) already installed."
@@ -341,7 +376,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/socat -u -T 120 TCP:127.0.0.1:${LOCAL_BEAST_PORT},connect-timeout=10,keepalive,keepidle=30,keepintvl=10,keepcnt=3 TCP:${FEED_HOST}:${FEED_PORT},connect-timeout=10,keepalive,keepidle=30,keepintvl=10,keepcnt=3
+ExecStart=${FEED_BIN} --input 127.0.0.1:${LOCAL_BEAST_PORT} --output ${FEED_HOST}:${FEED_PORT} --reduce-ms 500
 Restart=always
 RestartSec=10
 
@@ -713,6 +748,7 @@ main() {
   check_adsbitalia_dns
   check_remote_ports
   save_config
+  install_feed_client
   install_mlat_client
   write_feed_service
   write_mlat_service

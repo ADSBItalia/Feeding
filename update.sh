@@ -61,6 +61,8 @@ TAR1090_LOCAL_URL=${TAR1090_LOCAL_URL:-}
 EOFCONF
 chmod 600 "$CONFIG_FILE"
 
+FEED_BIN="/usr/local/bin/adsbitalia-feed"
+FEED_BASE_URL="https://adsbitalia.it/downloads/feed"
 MLAT_BIN="/usr/local/bin/mlatc"
 MLAT_BASE_URL="https://adsbitalia.it/downloads/mlatc"
 
@@ -132,7 +134,47 @@ elif [[ -f "/etc/systemd/system/adsbitalia-mlat.service" ]]; then
   sed -i "s|--results beast,listen,.*|--results beast,listen,${MLAT_RETURN_PORT}|g" /etc/systemd/system/adsbitalia-mlat.service
 fi
 
-if [[ -f "/etc/systemd/system/adsbitalia-feed.service" ]]; then
+install_feed_if_needed() {
+  if [[ -x "$FEED_BIN" ]] && "$FEED_BIN" --version >/dev/null 2>&1; then
+    return 0
+  fi
+  local arch=""
+  case "$(uname -m)" in
+    x86_64|amd64)          arch="x86_64" ;;
+    aarch64|arm64)         arch="aarch64" ;;
+    armv7l|armv7*|armhf)   arch="armv7" ;;
+    *) return 1 ;;
+  esac
+  echo "[ADSBItalia] Installing native Beast forwarder (adsbitalia-feed for ${arch})..."
+  local tmp_bin
+  tmp_bin="$(mktemp)"
+  if curl -4fsSL --connect-timeout 10 --max-time 60 "${FEED_BASE_URL}/adsbitalia-feed-${arch}" -o "$tmp_bin"; then
+    install -m 755 "$tmp_bin" "$FEED_BIN"
+    rm -f "$tmp_bin"
+    "$FEED_BIN" --version >/dev/null 2>&1 && return 0
+  fi
+  rm -f "$tmp_bin"
+  return 1
+}
+
+if [[ -f "/etc/systemd/system/adsbitalia-feed.service" ]] && install_feed_if_needed; then
+  cat > /etc/systemd/system/adsbitalia-feed.service <<EOFUNIT
+[Unit]
+Description=ADSBItalia Feed Service
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=${FEED_BIN} --input 127.0.0.1:${LOCAL_BEAST_PORT} --output ${FEED_HOST}:${FEED_PORT} --reduce-ms 500
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOFUNIT
+elif [[ -f "/etc/systemd/system/adsbitalia-feed.service" ]]; then
   sed -i "s|TCP:127.0.0.1:[0-9]*|TCP:127.0.0.1:${LOCAL_BEAST_PORT}|g" /etc/systemd/system/adsbitalia-feed.service
 fi
 

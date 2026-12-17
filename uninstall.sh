@@ -208,6 +208,7 @@ main() {
         rm -rf "${MLAT_VENV}"
     fi
     remove_path "/usr/local/bin/mlatc"
+    remove_path "/usr/local/bin/adsbitalia-feed"
 
     if [[ -d "${CONFIG_DIR}" ]]; then
         msg "Removing ADSBItalia configuration..."
