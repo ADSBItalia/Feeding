@@ -186,7 +186,7 @@ RestartSec=10
 WantedBy=multi-user.target
 EOFUNIT
 elif [[ -f "/etc/systemd/system/adsbitalia-feed.service" ]]; then
-  sed -i "s|TCP:127.0.0.1:[0-9]*|TCP:127.0.0.1:${LOCAL_BEAST_PORT}|g" /etc/systemd/system/adsbitalia-feed.service
+  sed -i "s|--input 127.0.0.1:[0-9]*|--input 127.0.0.1:${LOCAL_BEAST_PORT}|g" /etc/systemd/system/adsbitalia-feed.service
 fi
 
 systemctl daemon-reload

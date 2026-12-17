@@ -71,11 +71,11 @@ install_packages() {
   msg "Installing dependencies..."
   if [[ "$DISTRO" == "arch" ]]; then
     sudo pacman -Syu --noconfirm --needed \
-      whiptail curl python iproute2
+      whiptail curl iproute2
   else
     sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
     sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends \
-      whiptail curl ca-certificates python3 iproute2
+      whiptail curl ca-certificates iproute2
   fi
 }
 
@@ -128,20 +128,14 @@ generate_feeder_identity() {
     if [[ -r /proc/sys/kernel/random/uuid ]]; then
       FEEDER_ID="$(cat /proc/sys/kernel/random/uuid)"
     else
-      FEEDER_ID="$(python3 - <<'PY'
-import uuid
-print(uuid.uuid4())
-PY
-)"
+      local b
+      b="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
+      FEEDER_ID="${b:0:8}-${b:8:4}-4${b:13:3}-8${b:17:3}-${b:20:12}"
     fi
   fi
 
   if [[ -z "${FEEDER_TOKEN:-}" ]]; then
-    FEEDER_TOKEN="$(python3 - <<'PY'
-import secrets
-print(secrets.token_urlsafe(48))
-PY
-)"
+    FEEDER_TOKEN="$(head -c 48 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
   fi
 }
 
@@ -219,12 +213,17 @@ No: sends 100% raw unreduced Beast frames from your receiver." 13 74; then
   validate_port "$MLAT_RETURN_PORT" || fatal "Invalid MLAT return port."
 }
 
+tcp_port_open() {
+  local host="$1" port="$2" secs="${3:-2}"
+  timeout "$secs" bash -c "exec 3<>/dev/tcp/${host}/${port}" >/dev/null 2>&1
+}
+
 check_local_feed() {
   msg "Checking local Beast OUT feed on localhost:${LOCAL_BEAST_PORT}..."
   local feed_ok=0
-  if python3 -c "import socket; s=socket.socket(); s.settimeout(2.0); s.connect(('127.0.0.1', int('$LOCAL_BEAST_PORT'))); s.close()" >/dev/null 2>&1; then
+  if tcp_port_open "127.0.0.1" "$LOCAL_BEAST_PORT" 2; then
     feed_ok=1
-  elif python3 -c "import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(2.0); s.connect(('::1', int('$LOCAL_BEAST_PORT'))); s.close()" >/dev/null 2>&1; then
+  elif tcp_port_open "::1" "$LOCAL_BEAST_PORT" 2; then
     feed_ok=1
   fi
 
@@ -271,13 +270,13 @@ EOF
 
 check_remote_ports() {
   msg "Checking ADSBItalia remote ports..."
-  if python3 -c "import socket; s=socket.socket(); s.settimeout(3.0); s.connect(('$FEED_HOST', int('$FEED_PORT'))); s.close()" >/dev/null 2>&1; then
+  if tcp_port_open "$FEED_HOST" "$FEED_PORT" 3; then
     msg "Feed port reachable: ${FEED_HOST}:${FEED_PORT}"
   else
     msg "Warning: feed port not reachable now; service will retry after installation."
   fi
 
-  if python3 -c "import socket; s=socket.socket(); s.settimeout(3.0); s.connect(('$MLAT_HOST', int('$MLAT_PORT'))); s.close()" >/dev/null 2>&1; then
+  if tcp_port_open "$MLAT_HOST" "$MLAT_PORT" 3; then
     msg "MLAT port reachable: ${MLAT_HOST}:${MLAT_PORT}"
   else
     msg "Warning: MLAT port not reachable now; service will retry after installation."
@@ -476,38 +475,33 @@ detect_public_ip() {
   return 1
 }
 
-build_payload() {
-  python3 - \
-    "$FEEDER_ID" "$FEEDER_TOKEN" "$FEEDER_NAME" "${PUBLIC_IP:-}" "$HOSTNAME_LOCAL" \
-    "$LOCAL_BEAST_PORT" "$FEED_HOST" "$FEED_PORT" "$MLAT_HOST" "$MLAT_PORT" \
-    "$MLAT_RETURN_PORT" "$LAT" "$LON" "$ALT" <<'PY'
-import json
-import sys
-(
-    feeder_id, feeder_token, user, host, hostname, local_beast_port,
-    feed_host, feed_port, mlat_host, mlat_port, mlat_return_port,
-    lat, lon, alt,
-) = sys.argv[1:]
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
+}
 
-print(json.dumps({
-    "feeder_id": feeder_id,
-    "feeder_token": feeder_token,
-    "user": user,
-    "host": host if host else "",
-    "hostname": hostname,
-    "beast_port": int(local_beast_port),
-    "local_beast_port": int(local_beast_port),
-    "feed_host": feed_host,
-    "feed_port": int(feed_port),
-    "feed_mode": "push",
-    "mlat_host": mlat_host,
-    "mlat_port": int(mlat_port),
-    "mlat_return_port": int(mlat_return_port),
-    "lat": lat,
-    "lon": lon,
-    "alt": alt,
-}, separators=(",", ":")))
-PY
+build_payload() {
+  printf '{"feeder_id":"%s","feeder_token":"%s","user":"%s","host":"%s","hostname":"%s","beast_port":%s,"local_beast_port":%s,"feed_host":"%s","feed_port":%s,"feed_mode":"push","mlat_host":"%s","mlat_port":%s,"mlat_return_port":%s,"lat":"%s","lon":"%s","alt":"%s"}\n' \
+    "$(json_escape "$FEEDER_ID")" \
+    "$(json_escape "$FEEDER_TOKEN")" \
+    "$(json_escape "$FEEDER_NAME")" \
+    "$(json_escape "${PUBLIC_IP:-}")" \
+    "$(json_escape "$HOSTNAME_LOCAL")" \
+    "$((10#$LOCAL_BEAST_PORT))" \
+    "$((10#$LOCAL_BEAST_PORT))" \
+    "$(json_escape "$FEED_HOST")" \
+    "$((10#$FEED_PORT))" \
+    "$(json_escape "$MLAT_HOST")" \
+    "$((10#$MLAT_PORT))" \
+    "$((10#$MLAT_RETURN_PORT))" \
+    "$(json_escape "$LAT")" \
+    "$(json_escape "$LON")" \
+    "$(json_escape "$ALT")"
 }
 
 PUBLIC_IP=""

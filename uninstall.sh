@@ -122,23 +122,7 @@ remove_adsbitalia_tar1090_branding() {
             rm -f "${dir}/adsbitalia-brand.css" "${dir}/adsbitalia-brand.js"
 
             if [[ -f "${dir}/index.html" ]]; then
-                python3 - "${dir}/index.html" <<'PY' || true
-from pathlib import Path
-import sys
-
-index = Path(sys.argv[1])
-html = index.read_text(encoding="utf-8", errors="ignore")
-
-lines = []
-for line in html.splitlines():
-    if "adsbitalia-brand.css" in line:
-        continue
-    if "adsbitalia-brand.js" in line:
-        continue
-    lines.append(line)
-
-index.write_text("\n".join(lines) + "\n", encoding="utf-8")
-PY
+                grep -v -F -e "adsbitalia-brand.css" -e "adsbitalia-brand.js" "${dir}/index.html" > "${dir}/index.html.tmp" 2>/dev/null && mv "${dir}/index.html.tmp" "${dir}/index.html" || rm -f "${dir}/index.html.tmp"
             fi
         fi
     done
@@ -220,7 +204,7 @@ main() {
 
     msg "Cleanup completed successfully."
     msg "Your main readsb/dump1090 installation was NOT modified."
-    msg "Note: System packages (e.g. socat, python3-venv) were kept intact to ensure other feeders remain fully functional."
+    msg "Note: Base system packages (e.g. whiptail, curl) were kept intact."
 }
 
 main "$@"
