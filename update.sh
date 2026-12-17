@@ -29,6 +29,7 @@ LON="${LON:-}"
 ALT="${ALT:-}"
 LOCAL_BEAST_PORT="${LOCAL_BEAST_PORT:-$LOCAL_BEAST_PORT_DEFAULT}"
 MLAT_RETURN_PORT="${MLAT_RETURN_PORT:-$MLAT_RETURN_PORT_DEFAULT}"
+BEAST_REDUCE_MS="${BEAST_REDUCE_MS:-500}"
 FEEDER_ID="${FEEDER_ID:-}"
 FEEDER_TOKEN="${FEEDER_TOKEN:-}"
 
@@ -42,6 +43,15 @@ ALT="$(whiptail --inputbox "Enter altitude in meters (e.g. 15):" 12 60 "$ALT" --
 LOCAL_BEAST_PORT="$(whiptail --inputbox "Enter local Beast OUT port (e.g. 30005):" 12 60 "$LOCAL_BEAST_PORT" --title "Local Beast OUT Port" 3>&1 1>&2 2>&3)" || exit 1
 MLAT_RETURN_PORT="$(whiptail --inputbox "Enter local MLAT results return port (e.g. 33106):" 12 60 "$MLAT_RETURN_PORT" --title "MLAT Results Return Port" 3>&1 1>&2 2>&3)" || exit 1
 
+if whiptail --title "Beast Reduce (Bandwidth Saver)" --yesno "Enable Beast Reduce (recommended)?
+
+Yes: reduces redundant Mode-S/ADS-B frames (500ms) saving ~50% bandwidth.
+No: sends 100% raw unreduced Beast frames." 12 72; then
+  BEAST_REDUCE_MS="500"
+else
+  BEAST_REDUCE_MS="0"
+fi
+
 cat > "$CONFIG_FILE" <<EOFCONF
 FEEDER_ID=${FEEDER_ID}
 FEEDER_TOKEN=${FEEDER_TOKEN}
@@ -53,6 +63,7 @@ LOCAL_BEAST_PORT=${LOCAL_BEAST_PORT}
 FEED_HOST=${FEED_HOST}
 MLAT_HOST=${MLAT_HOST}
 FEED_PORT=${FEED_PORT}
+BEAST_REDUCE_MS=${BEAST_REDUCE_MS}
 MLAT_PORT=${MLAT_PORT}
 MLAT_RETURN_PORT=${MLAT_RETURN_PORT}
 SITE_URL=${SITE_URL}
@@ -167,7 +178,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=${FEED_BIN} --input 127.0.0.1:${LOCAL_BEAST_PORT} --output ${FEED_HOST}:${FEED_PORT} --reduce-ms 500
+ExecStart=${FEED_BIN} --input 127.0.0.1:${LOCAL_BEAST_PORT} --output ${FEED_HOST}:${FEED_PORT} --reduce-ms ${BEAST_REDUCE_MS}
 Restart=always
 RestartSec=10
 

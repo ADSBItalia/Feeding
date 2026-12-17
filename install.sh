@@ -19,6 +19,7 @@ MLAT_HOST="mlat.adsbitalia.it"
 FEED_PORT="31108"
 MLAT_PORT="41113"
 MLAT_RETURN_PORT_DEFAULT="33106"
+BEAST_REDUCE_MS_DEFAULT="500"
 MLAT_RETURN_PORT="${MLAT_RETURN_PORT_DEFAULT}"
 SITE_URL="https://adsbitalia.it"
 REGISTER_URL="${SITE_URL}/api/register-feeder"
@@ -192,6 +193,15 @@ Common examples:
 30007" \
     19 74 "$mlat_return_default" --title "MLAT Results Return Port" 3>&1 1>&2 2>&3)" || exit 1
 
+  if whiptail --title "Beast Reduce (Bandwidth Saver)" --yesno "Enable Beast Reduce (recommended)?
+
+Yes: reduces redundant Mode-S/ADS-B frames (500ms) saving ~50% bandwidth with no loss of tracking.
+No: sends 100% raw unreduced Beast frames from your receiver." 13 74; then
+    BEAST_REDUCE_MS="500"
+  else
+    BEAST_REDUCE_MS="0"
+  fi
+
   LAT="$(normalize_number "$LAT")"
   LON="$(normalize_number "$LON")"
   ALT="$(normalize_number "$ALT")"
@@ -290,6 +300,7 @@ LOCAL_BEAST_PORT=$LOCAL_BEAST_PORT
 FEED_HOST=$FEED_HOST
 MLAT_HOST=$MLAT_HOST
 FEED_PORT=$FEED_PORT
+BEAST_REDUCE_MS=${BEAST_REDUCE_MS:-$BEAST_REDUCE_MS_DEFAULT}
 MLAT_PORT=$MLAT_PORT
 MLAT_RETURN_PORT=$MLAT_RETURN_PORT
 SITE_URL=$SITE_URL
@@ -376,7 +387,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=${FEED_BIN} --input 127.0.0.1:${LOCAL_BEAST_PORT} --output ${FEED_HOST}:${FEED_PORT} --reduce-ms 500
+ExecStart=${FEED_BIN} --input 127.0.0.1:${LOCAL_BEAST_PORT} --output ${FEED_HOST}:${FEED_PORT} --reduce-ms ${BEAST_REDUCE_MS:-500}
 Restart=always
 RestartSec=10
 
