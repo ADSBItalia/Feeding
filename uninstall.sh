@@ -207,6 +207,7 @@ main() {
         msg "Removing MLAT virtual environment..."
         rm -rf "${MLAT_VENV}"
     fi
+    remove_path "/usr/local/bin/mlatc"
 
     if [[ -d "${CONFIG_DIR}" ]]; then
         msg "Removing ADSBItalia configuration..."

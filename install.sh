@@ -29,9 +29,8 @@ CONFIG_DIR="/etc/adsbitalia"
 CONFIG_FILE="${CONFIG_DIR}/feeder.conf"
 
 # ── MLAT ─────────────────────────────────────────────────────────────────────
-MLAT_REPO="https://github.com/wiedehopf/mlat-client.git"
-MLAT_VENV="/opt/adsbitalia-mlat"
-MLAT_BIN="${MLAT_VENV}/bin/mlat-client"
+MLAT_BIN="/usr/local/bin/mlatc"
+MLAT_BASE_URL="https://adsbitalia.it/downloads/mlatc"
 
 # ── Optional Station Radar (Avionics Map) ───────────────────────────────────
 STATION_RADAR_REPO="https://github.com/ADSBItalia/station-radar.git"
@@ -69,12 +68,11 @@ install_packages() {
   msg "Installing dependencies..."
   if [[ "$DISTRO" == "arch" ]]; then
     sudo pacman -Syu --noconfirm --needed \
-      whiptail curl git python python-pip base-devel iproute2 socat
+      whiptail curl python iproute2 socat
   else
     sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
     sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends \
-      whiptail curl git ca-certificates python3 python3-dev python3-pip python3-venv \
-      python3-setuptools gcc build-essential iproute2 socat
+      whiptail curl ca-certificates python3 iproute2 socat
   fi
 }
 
@@ -302,32 +300,33 @@ EOFCONF
 
 # ── MLAT ─────────────────────────────────────────────────────────────────────
 install_mlat_client() {
-  if [[ -x "$MLAT_BIN" ]]; then
-    msg "MLAT client already installed."
+  if [[ -x "$MLAT_BIN" ]] && "$MLAT_BIN" --version >/dev/null 2>&1; then
+    msg "MLAT client (mlatc) already installed."
     return
   fi
 
-  msg "Installing MLAT client..."
-  local tmpdir
-  tmpdir="$(mktemp -d)"
+  local arch=""
+  case "$(uname -m)" in
+    x86_64|amd64)          arch="x86_64" ;;
+    aarch64|arm64)         arch="aarch64" ;;
+    armv7l|armv7*|armhf)   arch="armv7" ;;
+    *) fatal "Unsupported CPU architecture for mlatc: $(uname -m)" ;;
+  esac
 
-  sudo mkdir -p "$MLAT_VENV"
-  sudo python3 -m venv "$MLAT_VENV"
-  sudo "$MLAT_VENV/bin/pip" install --upgrade --timeout 30 --retries 3 pip setuptools wheel
-
-  sudo "$MLAT_VENV/bin/python" -c "import asyncore" >/dev/null 2>&1 || \
-    sudo "$MLAT_VENV/bin/pip" install --timeout 30 --retries 3 pyasyncore || true
-
-  if ! git clone --depth 1 "$MLAT_REPO" "$tmpdir/mlat-client"; then
-    rm -rf "$tmpdir"
-    fatal "Unable to clone the official mlat-client repository."
+  msg "Installing native MLAT client (mlatc for ${arch})..."
+  local tmp_bin
+  tmp_bin="$(mktemp)"
+  if ! curl -4fsSL --connect-timeout 10 --max-time 60 "${MLAT_BASE_URL}/mlatc-${arch}" -o "$tmp_bin"; then
+    rm -f "$tmp_bin"
+    fatal "Failed to download mlatc (${arch}) from ${MLAT_BASE_URL}."
   fi
 
-  if ! sudo "$MLAT_VENV/bin/pip" install --timeout 60 "$tmpdir/mlat-client"; then
-    rm -rf "$tmpdir"
-    fatal "Failed to build/install mlat-client. Ensure python3-dev and gcc are installed."
+  sudo install -m 755 "$tmp_bin" "$MLAT_BIN"
+  rm -f "$tmp_bin"
+
+  if ! "$MLAT_BIN" --version >/dev/null 2>&1; then
+    fatal "Downloaded mlatc binary failed to execute on this system."
   fi
-  sudo rm -rf "$tmpdir"
 }
 
 # ── Systemd feed + MLAT services ─────────────────────────────────────────────
@@ -338,12 +337,13 @@ write_feed_service() {
 Description=ADSBItalia Feed Service
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/socat -u TCP:127.0.0.1:${LOCAL_BEAST_PORT},connect-timeout=10,keepalive,keepidle=30,keepintvl=10,keepcnt=3 TCP:${FEED_HOST}:${FEED_PORT},connect-timeout=10,keepalive,keepidle=30,keepintvl=10,keepcnt=3
+ExecStart=/usr/bin/socat -u -T 120 TCP:127.0.0.1:${LOCAL_BEAST_PORT},connect-timeout=10,keepalive,keepidle=30,keepintvl=10,keepcnt=3 TCP:${FEED_HOST}:${FEED_PORT},connect-timeout=10,keepalive,keepidle=30,keepintvl=10,keepcnt=3
 Restart=always
-RestartSec=5
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
@@ -357,6 +357,7 @@ write_mlat_service() {
 Description=ADSBItalia MLAT Service
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -364,6 +365,7 @@ ExecStart=${MLAT_BIN} \\
   --input-type dump1090 \\
   --input-connect 127.0.0.1:${LOCAL_BEAST_PORT} \\
   --server ${MLAT_HOST}:${MLAT_PORT} \\
+  --uuid ${FEEDER_ID} \\
   --user ${FEEDER_NAME} \\
   --lat ${LAT} \\
   --lon ${LON} \\
