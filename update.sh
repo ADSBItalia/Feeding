@@ -61,8 +61,68 @@ TAR1090_LOCAL_URL=${TAR1090_LOCAL_URL:-}
 EOFCONF
 chmod 600 "$CONFIG_FILE"
 
-# Re-generate systemd services if present
-if [[ -f "/etc/systemd/system/adsbitalia-mlat.service" ]]; then
+MLAT_BIN="/usr/local/bin/mlatc"
+MLAT_BASE_URL="https://adsbitalia.it/downloads/mlatc"
+
+install_mlatc_if_needed() {
+  if [[ -x "$MLAT_BIN" ]] && "$MLAT_BIN" --version >/dev/null 2>&1; then
+    return 0
+  fi
+  local arch=""
+  case "$(uname -m)" in
+    x86_64|amd64)          arch="x86_64" ;;
+    aarch64|arm64)         arch="aarch64" ;;
+    armv7l|armv7*|armhf)   arch="armv7" ;;
+    *) echo "[ADSBItalia] Unsupported CPU architecture for mlatc: $(uname -m)" >&2; return 1 ;;
+  esac
+  echo "[ADSBItalia] Installing native MLAT client (mlatc for ${arch})..."
+  local tmp_bin
+  tmp_bin="$(mktemp)"
+  if curl -4fsSL --connect-timeout 10 --max-time 60 "${MLAT_BASE_URL}/mlatc-${arch}" -o "$tmp_bin"; then
+    install -m 755 "$tmp_bin" "$MLAT_BIN"
+    rm -f "$tmp_bin"
+    "$MLAT_BIN" --version >/dev/null 2>&1 && return 0
+  fi
+  rm -f "$tmp_bin"
+  return 1
+}
+
+# Re-generate systemd services if present (and migrate Python mlat-client -> mlatc)
+if [[ -f "/etc/systemd/system/adsbitalia-mlat.service" ]] && install_mlatc_if_needed; then
+  UUID_ARG=""
+  if [[ -n "${FEEDER_ID}" ]]; then
+    UUID_ARG="  --uuid ${FEEDER_ID} \\
+"
+  fi
+  cat > /etc/systemd/system/adsbitalia-mlat.service <<EOFUNIT
+[Unit]
+Description=ADSBItalia MLAT Service
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=${MLAT_BIN} \
+  --input-type dump1090 \
+  --input-connect 127.0.0.1:${LOCAL_BEAST_PORT} \
+  --server ${MLAT_HOST}:${MLAT_PORT} \
+$(printf "%b" "$UUID_ARG")  --user ${FEEDER_NAME} \
+  --lat ${LAT} \
+  --lon ${LON} \
+  --alt ${ALT} \
+  --results beast,listen,${MLAT_RETURN_PORT}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOFUNIT
+  if [[ -d "/opt/adsbitalia-mlat" ]]; then
+    echo "[ADSBItalia] Removing legacy Python MLAT environment (/opt/adsbitalia-mlat)..."
+    rm -rf /opt/adsbitalia-mlat
+  fi
+elif [[ -f "/etc/systemd/system/adsbitalia-mlat.service" ]]; then
   sed -i "s|--user .*|--user ${FEEDER_NAME} \\|g" /etc/systemd/system/adsbitalia-mlat.service
   sed -i "s|--lat .*|--lat ${LAT} \\|g" /etc/systemd/system/adsbitalia-mlat.service
   sed -i "s|--lon .*|--lon ${LON} \\|g" /etc/systemd/system/adsbitalia-mlat.service
